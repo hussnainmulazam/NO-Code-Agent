@@ -331,60 +331,87 @@ def google_start(
 @router.get("/oauth/callback")
 def oauth_callback(
     request: Request,
-    code: str = Query(...),
-    state: str = Query(...),
+    code: str = Query(None),
+    state: str = Query(None),
+    error: str = Query(None),
+    error_description: str = Query(None),
     session: Session = Depends(get_session),
 ) -> RedirectResponse:
+    frontend_url = _resolve_frontend_url()
+
+    if error:
+        err_msg = error_description or error
+        return RedirectResponse(
+            url=f"{frontend_url}/connections?error={urlencode({'e': err_msg})[2:]}",
+            status_code=status.HTTP_302_FOUND,
+        )
+
+    if not code or not state:
+        return RedirectResponse(
+            url=f"{frontend_url}/connections?error=missing_code_or_state",
+            status_code=status.HTTP_302_FOUND,
+        )
+
     try:
         workspace_id, connection_id = _verify_state(state)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OAuth state.") from exc
+    except Exception:
+        return RedirectResponse(
+            url=f"{frontend_url}/connections?error=invalid_or_expired_state",
+            status_code=status.HTTP_302_FOUND,
+        )
 
     conn = get_scoped_by_id(session, Connection, connection_id, workspace_id)
     if conn is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connection not found.")
-
-    resp = httpx.post(
-        "https://oauth2.googleapis.com/token",
-        data={
-            "code": code,
-            "client_id": os.getenv("GOOGLE_CLIENT_ID", "").strip(),
-            "client_secret": os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),
-            "redirect_uri": _resolve_google_redirect_uri(request),
-            "grant_type": "authorization_code",
-        },
-        timeout=10.0,
-    )
-    if resp.status_code != 200:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Could not exchange Google authorization code.",
+        return RedirectResponse(
+            url=f"{frontend_url}/connections?error=connection_not_found",
+            status_code=status.HTTP_302_FOUND,
         )
 
-    tokens = resp.json()
-    access_token = tokens.get("access_token")
-    refresh_token = tokens.get("refresh_token")
-    expires_in = int(tokens.get("expires_in", 3600))
-    if not access_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google OAuth did not return an access token.",
+    try:
+        resp = httpx.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": os.getenv("GOOGLE_CLIENT_ID", "").strip(),
+                "client_secret": os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),
+                "redirect_uri": _resolve_google_redirect_uri(request),
+                "grant_type": "authorization_code",
+            },
+            timeout=10.0,
         )
+        if resp.status_code != 200:
+            return RedirectResponse(
+                url=f"{frontend_url}/connections?error=token_exchange_failed",
+                status_code=status.HTTP_302_FOUND,
+            )
 
-    conn.encrypted_access_token = encrypt_secret(access_token)
-    if refresh_token:
-        conn.encrypted_refresh_token = encrypt_secret(refresh_token)
-    conn.token_expires_at = utc_now() + timedelta(seconds=expires_in)
-    conn.status = ConnectionStatus.connected
-    conn.updated_at = utc_now()
-    session.add(conn)
-    session.commit()
-    return RedirectResponse(
-        url=f"{_resolve_frontend_url()}/connections?connected={conn.provider}",
-        status_code=status.HTTP_302_FOUND,
-    )
+        tokens = resp.json()
+        access_token = tokens.get("access_token")
+        refresh_token = tokens.get("refresh_token")
+        expires_in = int(tokens.get("expires_in", 3600))
+        if not access_token:
+            return RedirectResponse(
+                url=f"{frontend_url}/connections?error=no_access_token",
+                status_code=status.HTTP_302_FOUND,
+            )
+
+        conn.encrypted_access_token = encrypt_secret(access_token)
+        if refresh_token:
+            conn.encrypted_refresh_token = encrypt_secret(refresh_token)
+        conn.token_expires_at = utc_now() + timedelta(seconds=expires_in)
+        conn.status = ConnectionStatus.connected
+        conn.updated_at = utc_now()
+        session.add(conn)
+        session.commit()
+        return RedirectResponse(
+            url=f"{frontend_url}/connections?connected={conn.provider}",
+            status_code=status.HTTP_302_FOUND,
+        )
+    except Exception as exc:
+        return RedirectResponse(
+            url=f"{frontend_url}/connections?error=internal_server_error",
+            status_code=status.HTTP_302_FOUND,
+        )
 
 
 @router.delete("/{service}")
