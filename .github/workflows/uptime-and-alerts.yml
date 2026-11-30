@@ -1,0 +1,42 @@
+name: Uptime & Failed Run Alert
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check frontend health
+        if: secrets.FRONTEND_URL != ''
+        id: check_frontend
+        continue-on-error: true
+        run: curl -fsS --max-time 10 "${{ secrets.FRONTEND_URL }}" > /dev/null
+
+      - name: Check API health
+        if: secrets.API_HEALTH_URL != ''
+        id: check_api
+        continue-on-error: true
+        run: curl -fsS --max-time 10 "${{ secrets.API_HEALTH_URL }}"
+
+      - name: Check recent failed runs
+        if: secrets.API_FAILED_RUNS_URL != '' && secrets.MONITORING_API_KEY != ''
+        id: check_runs
+        continue-on-error: true
+        run: |
+          BODY=$(curl -fsS --max-time 10 -H "Authorization: Bearer ${{ secrets.MONITORING_API_KEY }}" "${{ secrets.API_FAILED_RUNS_URL }}")
+          COUNT=$(python3 -c "import json,sys; data=json.loads(sys.argv[1]); print(len(data) if isinstance(data, list) else data.get('count', 0))" "$BODY")
+          echo "failed_count=$COUNT" >> "$GITHUB_OUTPUT"
+          if [ "$COUNT" -gt 0 ]; then exit 1; fi
+
+      - name: Send alert on failure
+        if: steps.check_frontend.outcome == 'failure' || steps.check_api.outcome == 'failure' || steps.check_runs.outcome == 'failure'
+        run: |
+          if [ -n "${{ secrets.ALERT_WEBHOOK_URL }}" ]; then
+            curl -fsS -X POST -H "Content-Type: application/json" \
+              -d '{"text":"Handoff alert: uptime check or failed-run check triggered."}' \
+              "${{ secrets.ALERT_WEBHOOK_URL }}"
+          fi
+          exit 1
