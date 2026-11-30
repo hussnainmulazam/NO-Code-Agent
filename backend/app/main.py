@@ -13,6 +13,7 @@ from app.auth import (
     require_role,
 )
 from app.db import get_scoped_by_id, get_session, list_scoped
+from app.env_check import validate_environment
 from app.models import Membership, Profile, Workspace, WorkspaceRole, utc_now
 from app.routers.agents import router as agents_router
 from app.routers.approvals import router as approvals_router
@@ -24,7 +25,19 @@ from app.routers.templates import router as templates_router
 from app.routers.triggers import router as triggers_router
 from app.routers.usage import router as usage_router
 
-app = FastAPI(title="Handoff API", version="0.1.0")
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Validate environment on startup (skip in test runner unless desired)
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        errors = validate_environment()
+        if errors:
+            msg = "\n".join(f" - {e}" for e in errors)
+            raise RuntimeError(f"Startup blocked due to invalid environment variables:\n{msg}")
+    yield
+
+app = FastAPI(title="Handoff API", version="0.1.0", lifespan=lifespan)
 app.include_router(agents_router)
 app.include_router(approvals_router)
 app.include_router(connections_router)
@@ -37,7 +50,10 @@ app.include_router(usage_router)
 
 cors_origins = [
     origin.strip()
-    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+    for origin in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:3000,https://nocodeagentone.vercel.app",
+    ).split(",")
     if origin.strip()
 ]
 

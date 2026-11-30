@@ -22,8 +22,33 @@ export default function SignupPage() {
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
   const [loading, setLoading] = React.useState(false)
+  const [oauthLoading, setOauthLoading] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [message, setMessage] = React.useState<string | null>(null)
+
+  const handleGoogleSignUp = async () => {
+    const supabase = createSupabaseBrowserClient()
+    if (!supabase) {
+      setError(
+        "Supabase Auth is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to frontend/.env.local and restart the frontend server."
+      )
+      return
+    }
+    setOauthLoading(true)
+    setError(null)
+    setMessage(null)
+    const redirectTo = `${window.location.origin}/auth/callback?next=/home`
+    const { error: oauthError } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo,
+      },
+    })
+    if (oauthError) {
+      setOauthLoading(false)
+      setError(oauthError.message)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -125,10 +150,26 @@ export default function SignupPage() {
               </p>
             ) : null}
 
-            <Button type="submit" disabled={loading}>
+            <Button type="submit" disabled={loading || oauthLoading}>
               {loading ? "Creating account..." : "Create account"}
             </Button>
           </form>
+
+          <div className="my-4 flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="h-px flex-1 bg-border" />
+            <span>or</span>
+            <span className="h-px flex-1 bg-border" />
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            disabled={loading || oauthLoading}
+            onClick={() => void handleGoogleSignUp()}
+          >
+            {oauthLoading ? "Redirecting to Google..." : "Continue with Google"}
+          </Button>
 
           <p className="mt-4 text-center text-sm text-muted-foreground">
             Already have an account?{" "}

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { useSearchParams, useRouter } from "next/navigation"
 import { AlertTriangle, CheckCircle2, CircleDashed, Plug, RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -58,6 +59,8 @@ const statusBadge: Record<
 
 export function ConnectionsView() {
   const { toast } = useToast()
+  const router = useRouter()
+  const searchParams = useSearchParams()
   const { role } = useWorkspace()
   const canManage = role === "owner" || role === "builder"
 
@@ -67,6 +70,30 @@ export function ConnectionsView() {
   )
   const [connections, setConnections] = React.useState<ConnectionItem[]>([])
   const [busyId, setBusyId] = React.useState<string | null>(null)
+
+  // Listen for ?connected=<provider> or ?error=<reason> from OAuth redirects
+  React.useEffect(() => {
+    const connectedService = searchParams.get("connected")
+    const oauthError = searchParams.get("error")
+
+    if (connectedService) {
+      toast({
+        title: "Connection successful",
+        description: `Successfully authorized and connected ${connectedService}.`,
+        variant: "success",
+      })
+      router.replace("/connections")
+    } else if (oauthError) {
+      toast({
+        title: "Connection authorization failed",
+        description: oauthError === "access_denied"
+          ? "You declined the requested permissions."
+          : "Could not complete OAuth authorization. Please check Google OAuth settings.",
+        variant: "error",
+      })
+      router.replace("/connections")
+    }
+  }, [searchParams, toast, router])
 
   const fetchConnections = React.useCallback(async () => {
     if (!API_BASE_URL) {

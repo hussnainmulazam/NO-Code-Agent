@@ -25,7 +25,37 @@ function LoginForm() {
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
   const [loading, setLoading] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
+  const [oauthLoading, setOauthLoading] = React.useState(false)
+  const rawError = searchParams.get("error")
+  const initialError = rawError
+    ? rawError === "oauth_callback_failed"
+      ? "Google sign-in could not be completed. Please try again."
+      : decodeURIComponent(rawError)
+    : null
+  const [error, setError] = React.useState<string | null>(initialError)
+
+  const handleGoogleSignIn = async () => {
+    const supabase = createSupabaseBrowserClient()
+    if (!supabase) {
+      setError(
+        "Supabase Auth is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to frontend/.env.local and restart the frontend server."
+      )
+      return
+    }
+    setOauthLoading(true)
+    setError(null)
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`
+    const { error: oauthError } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo,
+      },
+    })
+    if (oauthError) {
+      setOauthLoading(false)
+      setError(oauthError.message)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -96,10 +126,26 @@ function LoginForm() {
             </p>
           ) : null}
 
-          <Button type="submit" disabled={loading}>
+          <Button type="submit" disabled={loading || oauthLoading}>
             {loading ? "Signing in..." : "Sign in"}
           </Button>
         </form>
+
+        <div className="my-4 flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="h-px flex-1 bg-border" />
+          <span>or</span>
+          <span className="h-px flex-1 bg-border" />
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full"
+          disabled={loading || oauthLoading}
+          onClick={() => void handleGoogleSignIn()}
+        >
+          {oauthLoading ? "Redirecting to Google..." : "Continue with Google"}
+        </Button>
 
         <p className="mt-4 text-center text-sm text-muted-foreground">
           Don&apos;t have an account?{" "}

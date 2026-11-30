@@ -7,16 +7,34 @@ test.describe("Handoff E2E flows", () => {
     const errors: string[] = []
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`))
     page.on("console", (msg) => {
-      if (msg.type() === "error") {
+      if (
+        msg.type() === "error" &&
+        !msg.text().includes("_next/hmr") &&
+        !msg.text().includes("favicon.ico")
+      ) {
         errors.push(`console.error: ${msg.text()}`)
       }
     })
 
-    const routes = [
+    const publicRoutes = [
       "/",
-      "/home",
       "/login",
       "/signup",
+      "/design",
+      "/docs",
+      "/privacy",
+      "/terms",
+      "/security",
+    ]
+
+    for (const route of publicRoutes) {
+      const resp = await page.goto(route)
+      expect(resp?.status(), `Route ${route} status`).toBeLessThan(400)
+      await expect(page.locator("body")).toBeVisible()
+    }
+
+    const protectedRoutes = [
+      "/home",
       "/agents",
       "/agents/new",
       "/templates",
@@ -25,52 +43,33 @@ test.describe("Handoff E2E flows", () => {
       "/connections",
       "/usage",
       "/settings",
-      "/design",
-      "/docs",
-      "/privacy",
-      "/terms",
-      "/security",
     ]
 
-    for (const route of routes) {
-      const resp = await page.goto(route)
-      expect(resp?.status(), `Route ${route} status`).toBeLessThan(400)
-      await expect(page.locator("body")).toBeVisible()
+    for (const route of protectedRoutes) {
+      await page.goto(route)
+      // Unauthenticated sessions must redirect to login with next parameter
+      await expect(page).toHaveURL(new RegExp(`/login\\?next=`))
+      await expect(page.getByRole("heading", { name: "Sign in to Handoff" })).toBeVisible()
     }
 
     expect(errors).toEqual([])
   })
 
-  test("signup page renders and validates form", async ({ page }) => {
+  test("signup page renders and validates form with Google auth option", async ({ page }) => {
     await page.goto("/signup")
     await expect(page.getByText("Create your account")).toBeVisible()
     await expect(page.getByLabel("Email")).toBeVisible()
     await expect(page.getByLabel("Password")).toBeVisible()
     await expect(page.getByRole("button", { name: "Create account" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible()
   })
 
-  test("create agent builder flow", async ({ page }) => {
-    await page.goto("/agents/new")
-    await expect(page.getByRole("heading", { name: "Create an agent" })).toBeVisible()
-    await page.getByRole("button", { name: "Build steps manually" }).click()
-    await page.getByLabel("Agent name").fill("Playwright Screener")
-    await expect(page.getByText("Workflow steps")).toBeVisible()
-    await expect(page.getByRole("button", { name: "Save draft" })).toBeVisible()
-    await expect(page.getByRole("button", { name: "Publish" })).toBeVisible()
-  })
-
-  test("runs page loads and filters work", async ({ page }) => {
-    await page.goto("/runs")
-    await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible()
-    await expect(page.getByLabel("Search runs")).toBeVisible()
-    await expect(page.getByLabel("Filter by status")).toBeVisible()
-  })
-
-  test("approval inbox and decision controls render", async ({ page }) => {
-    await page.goto("/approvals")
-    await expect(page.getByRole("heading", { name: "Approval Inbox" })).toBeVisible()
-    await expect(page.getByRole("tab", { name: "Pending" })).toBeVisible()
-    await expect(page.getByRole("tab", { name: "Decided" })).toBeVisible()
-    await expect(page.getByRole("tab", { name: "Mine" })).toBeVisible()
+  test("login page renders with password and Google auth options", async ({ page }) => {
+    await page.goto("/login")
+    await expect(page.getByRole("heading", { name: "Sign in to Handoff" })).toBeVisible()
+    await expect(page.getByLabel("Email")).toBeVisible()
+    await expect(page.getByLabel("Password")).toBeVisible()
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible()
   })
 })
